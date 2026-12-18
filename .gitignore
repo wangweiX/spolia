@@ -1,0 +1,8 @@
+/target
+.idea/
+.DS_Store
+/bindings/go/prebuilt/
+/crates/spolia-node/prebuilds/
+/dist/
+/*.tgz
+/*.whl

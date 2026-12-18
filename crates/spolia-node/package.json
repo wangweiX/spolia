@@ -1,0 +1,43 @@
+{
+  "name": "spolia",
+  "version": "0.1.0",
+  "description": "Zero-I/O LLM request context anatomy, token calibration, and prefix-cache attribution engine (Node-API v8)",
+  "license": "MIT OR Apache-2.0",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "prebuilds/",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "llm",
+    "tokenizer",
+    "tiktoken",
+    "o200k",
+    "prefix-cache",
+    "profiler",
+    "napi"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangweiX/spolia.git",
+    "directory": "crates/spolia-node"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ]
+}

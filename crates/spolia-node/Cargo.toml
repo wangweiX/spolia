@@ -1,0 +1,38 @@
+[package]
+name = "spolia-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+publish = false
+description = "Zero-external-macro Node-API v8 native addon bindings for the spolia LLM context analysis engine"
+
+[lib]
+name = "spolia_node"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+spolia = { version = "0.1.0", path = "../spolia" }
+libc.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+elided_lifetimes_in_paths = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+perf = { level = "deny", priority = -1 }
+elidable_lifetime_names = "deny"
+needless_lifetimes = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+redundant_clone = "deny"
+needless_collect = "deny"
+clone_on_copy = "deny"
+large_enum_variant = "deny"

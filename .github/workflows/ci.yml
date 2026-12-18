@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-gates:
+    name: Rust Lint, Docs & Packaging Gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy workspace (all targets, all features)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Clippy core without default features
+        run: cargo clippy -p spolia --lib --no-default-features -- -D warnings
+      - name: Test core without default features
+        run: cargo test -p spolia --lib --no-default-features
+      - name: Check rustdoc with -D warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace
+      - name: Verify core crate packaging
+        run: cargo package -p spolia --allow-dirty
+
+  polyglot-tests:
+    name: Workspace & Polyglot Runtime Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Configure Windows MinGW PATH for Go cgo
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "C:\msys64\mingw64\bin" >> "$GITHUB_PATH"
+      - name: Pin PYO3_PYTHON to setup-python interpreter
+        shell: bash
+        run: |
+          PY_BIN="$(python -c 'import sys; print(sys.executable)')"
+          echo "PYO3_PYTHON=${PY_BIN}" >> "$GITHUB_ENV"
+      - name: Build workspace libraries
+        run: cargo build --workspace --lib
+      - name: Run full workspace test suite
+        run: cargo test --workspace

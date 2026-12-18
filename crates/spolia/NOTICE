@@ -1,0 +1,24 @@
+spolia — LLM Context Anatomy, Token Calibration & Prefix-Cache Attribution Engine
+Copyright (c) 2026 spolia contributors
+
+This project is dual-licensed under the MIT License (LICENSE-MIT) or the
+Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+------------------------------------------------------------------------
+Third-Party Asset Provenance
+------------------------------------------------------------------------
+
+Embedded BPE Vocabulary (`crates/spolia/assets/o200k_base.tiktoken.gz`)
+  Included when the default Cargo feature `embedded-o200k` is enabled.
+  Source: gzip-compressed copy of the `o200k_base.tiktoken` vocabulary file
+  published by OpenAI at:
+    https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken
+  Uncompressed SHA-256:
+    446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d
+  Published for use with OpenAI's `tiktoken` project
+  (https://github.com/openai/tiktoken, MIT License,
+  Copyright (c) 2022 OpenAI, Shantanu Jain).
+
+  Downstream users who wish to omit the embedded vocabulary asset and `flate2`
+  dependency may depend on `spolia` with `default-features = false` and supply a
+  custom `TokenCounter` implementation or rely on `FallbackTokenizer`.

@@ -1,0 +1,418 @@
+name: Publish Packages
+
+on:
+  workflow_run:
+    workflows: ["Release Packages"]
+    types: [completed]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published SemVer release tag to distribute (e.g. v0.1.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Verify checksums and dry-run packaging without uploading to registries"
+        required: false
+        type: boolean
+        default: true
+      publish_pypi:
+        description: "Publish abi3 wheels and sdist to PyPI"
+        required: false
+        type: boolean
+        default: true
+      publish_npm:
+        description: "Publish universal Node-API package to npm"
+        required: false
+        type: boolean
+        default: true
+      publish_crates:
+        description: "Publish spolia and spolia-cli to crates.io"
+        required: false
+        type: boolean
+        default: true
+      publish_go_tag:
+        description: "Publish prebuilt Go cgo module tag bindings/go/vX.Y.Z"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight-publish:
+    name: Validate Release Tag, Manifests & Checksums
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      npm_dist_tag: ${{ steps.meta.outputs.npm_dist_tag }}
+    steps:
+      - name: Resolve target release tag and mode
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_DRAFT: ${{ github.event.release.draft }}
+          WORKFLOW_RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "release" ]; then
+            if [ "${RELEASE_DRAFT}" = "true" ]; then
+              echo "ERROR: draft release cannot trigger public registry publication" >&2
+              exit 1
+            fi
+            TAG="${RELEASE_TAG}"
+            if [ "${REPO_PRIVATE}" = "true" ]; then
+              echo "NOTICE: Repository is private; running automated publish verification in dry-run mode."
+              DRY_RUN="true"
+            else
+              DRY_RUN="false"
+            fi
+          elif [ "${EVENT_NAME}" = "workflow_run" ]; then
+            TAG="${WORKFLOW_RUN_TAG}"
+            if [ "${REPO_PRIVATE}" = "true" ]; then
+              echo "NOTICE: Repository is private; running automated publish verification in dry-run mode."
+              DRY_RUN="true"
+            else
+              DRY_RUN="false"
+            fi
+          else
+            TAG="${INPUT_TAG}"
+            DRY_RUN="${INPUT_DRY_RUN:-true}"
+            if [ "${DRY_RUN}" = "false" ] && [ "${REPO_PRIVATE}" = "true" ]; then
+              echo "ERROR: Public registry publication (dry_run=false) requires a Public repository (npm --provenance & proxy.golang.org)." >&2
+              exit 1
+            fi
+          fi
+          if ! [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: tag '${TAG}' must match SemVer vX.Y.Z or vX.Y.Z-pre" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+          echo "Resolved publish target tag=${TAG} dry_run=${DRY_RUN} repo_private=${REPO_PRIVATE}"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Verify manifest SemVer parity and release SHA256SUMS.txt
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          OUT="$(python3 scripts/release_version.py --check "${TAG}")"
+          VERSION="$(printf '%s\n' "$OUT" | awk -F= '$1=="version"{print $2}')"
+          PRERELEASE="$(printf '%s\n' "$OUT" | awk -F= '$1=="prerelease"{print $2}')"
+          if [ "${PRERELEASE}" = "true" ]; then
+            NPM_DIST_TAG="next"
+          else
+            NPM_DIST_TAG="latest"
+          fi
+          mkdir -p preflight-sums
+          gh release download "${TAG}" -p "SHA256SUMS.txt" -D preflight-sums --clobber
+          test -s preflight-sums/SHA256SUMS.txt
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "npm_dist_tag=${NPM_DIST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Verified version=${VERSION} prerelease=${PRERELEASE} npm_dist_tag=${NPM_DIST_TAG}"
+
+  publish-pypi:
+    name: Publish Python Wheels & Sdist to PyPI (OIDC)
+    needs: [preflight-publish]
+    if: >-
+      always() &&
+      needs.preflight-publish.result == 'success' &&
+      (((github.event_name == 'release' || github.event_name == 'workflow_run') && vars.SKIP_PUBLISH_PYPI != 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_pypi == true))
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Download & SHA-256 verify Python wheels and sdist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight-publish.outputs.tag }}
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/pypi
+          gh release download "${TAG}" \
+            -R "${GITHUB_REPOSITORY}" \
+            -p "spolia-*.whl" \
+            -p "spolia-${VERSION}.tar.gz" \
+            -p "SHA256SUMS.txt" \
+            -D dist/pypi \
+            --clobber
+          (
+            cd dist/pypi
+            grep -E '[[:space:]]+(spolia-.*\.whl|spolia-[0-9].*\.tar\.gz)$' SHA256SUMS.txt > pypi.sha256
+            test "$(wc -l < pypi.sha256 | tr -d ' ')" -eq 9
+            sha256sum -c pypi.sha256
+            rm -f SHA256SUMS.txt pypi.sha256
+          )
+          ls -lh dist/pypi
+      - name: Dry-run validate wheel and sdist metadata with twine
+        if: needs.preflight-publish.outputs.dry_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check twine
+          python3 -m twine check dist/pypi/*
+      - name: Publish verified artifacts to PyPI via OIDC Trusted Publishing
+        if: needs.preflight-publish.outputs.dry_run == 'false'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/pypi/
+          skip-existing: true
+          attestations: true
+
+  publish-npm:
+    name: Publish Universal Node-API Package to npm (OIDC + Provenance)
+    needs: [preflight-publish]
+    if: >-
+      always() &&
+      needs.preflight-publish.result == 'success' &&
+      (((github.event_name == 'release' || github.event_name == 'workflow_run') && vars.SKIP_PUBLISH_NPM != 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_npm == true))
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+          registry-url: "https://registry.npmjs.org"
+      - name: Download & SHA-256 verify universal Node tarball
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight-publish.outputs.tag }}
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/npm
+          TARBALL="spolia-node-${VERSION}-universal.tgz"
+          gh release download "${TAG}" \
+            -R "${GITHUB_REPOSITORY}" \
+            -p "${TARBALL}" \
+            -p "SHA256SUMS.txt" \
+            -D dist/npm \
+            --clobber
+          (
+            cd dist/npm
+            grep -E "[[:space:]]+${TARBALL}$" SHA256SUMS.txt > npm.sha256
+            test "$(wc -l < npm.sha256 | tr -d ' ')" -eq 1
+            sha256sum -c npm.sha256
+            rm -f SHA256SUMS.txt npm.sha256
+          )
+          ls -lh "dist/npm/${TARBALL}"
+      - name: Publish or dry-run npm package with provenance
+        shell: bash
+        env:
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+          DRY_RUN: ${{ needs.preflight-publish.outputs.dry_run }}
+          NPM_DIST_TAG: ${{ needs.preflight-publish.outputs.npm_dist_tag }}
+          NPM_FALLBACK_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          TARBALL="dist/npm/spolia-node-${VERSION}-universal.tgz"
+          if [ "${DRY_RUN}" = "true" ]; then
+            npm publish "${TARBALL}" --dry-run --tag "${NPM_DIST_TAG}"
+            exit 0
+          fi
+          if npm view "spolia@${VERSION}" version >/dev/null 2>&1; then
+            echo "spolia@${VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          npm install -g npm@latest
+          npm --version
+          if [ -n "${NPM_FALLBACK_TOKEN}" ]; then
+            export NODE_AUTH_TOKEN="${NPM_FALLBACK_TOKEN}"
+          fi
+          npm publish "${TARBALL}" --provenance --access public --tag "${NPM_DIST_TAG}"
+
+  publish-crates:
+    name: Publish Rust Crates (spolia & spolia-cli) to crates.io (OIDC)
+    needs: [preflight-publish]
+    if: >-
+      always() &&
+      needs.preflight-publish.result == 'success' &&
+      (((github.event_name == 'release' || github.event_name == 'workflow_run') && vars.SKIP_PUBLISH_CRATES != 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_crates == true))
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight-publish.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: publish-crates
+      - name: Dry-run package and verify spolia and spolia-cli
+        if: needs.preflight-publish.outputs.dry_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo package -p spolia -p spolia-cli
+      - name: Authenticate with crates.io via OIDC Trusted Publishing
+        if: needs.preflight-publish.outputs.dry_run == 'false'
+        id: oidc_auth
+        continue-on-error: true
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish spolia and spolia-cli to crates.io
+        if: needs.preflight-publish.outputs.dry_run == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+          OIDC_TOKEN: ${{ steps.oidc_auth.outputs.token }}
+          FALLBACK_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="${OIDC_TOKEN:-${FALLBACK_TOKEN}}"
+          if [ -z "${TOKEN}" ]; then
+            echo "ERROR: No crates.io OIDC token or CARGO_REGISTRY_TOKEN secret available." >&2
+            echo "For initial crate creation, set CARGO_REGISTRY_TOKEN in the 'crates-io' environment once," >&2
+            echo "then configure Trusted Publishing at https://crates.io/crates/spolia/settings and remove the secret." >&2
+            exit 1
+          fi
+          export CARGO_REGISTRY_TOKEN="${TOKEN}"
+
+          crate_published() {
+            local index_url="$1"
+            curl -fsSL "${index_url}" 2>/dev/null | grep -Fq "\"vers\":\"${VERSION}\""
+          }
+
+          if crate_published "https://index.crates.io/sp/ol/spolia"; then
+            echo "spolia@${VERSION} already published on crates.io; skipping."
+          else
+            cargo publish -p spolia
+            for _ in $(seq 1 30); do
+              if crate_published "https://index.crates.io/sp/ol/spolia"; then
+                break
+              fi
+              sleep 5
+            done
+          fi
+
+          if crate_published "https://index.crates.io/sp/ol/spolia-cli"; then
+            echo "spolia-cli@${VERSION} already published on crates.io; skipping."
+          else
+            cargo publish -p spolia-cli
+          fi
+
+  publish-go-sdk:
+    name: Publish Zero-Compile Go Module Tag (bindings/go/vX.Y.Z)
+    needs: [preflight-publish]
+    if: >-
+      always() &&
+      needs.preflight-publish.result == 'success' &&
+      (((github.event_name == 'release' || github.event_name == 'workflow_run') && vars.SKIP_PUBLISH_GO != 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_go_tag == true))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight-publish.outputs.tag }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Download, SHA-256 verify, and smoke-test prebuilt Go cgo archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight-publish.outputs.tag }}
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          TARBALL="spolia-go-cgo-${VERSION}.tar.gz"
+          mkdir -p dist/go go-unpack
+          gh release download "${TAG}" \
+            -R "${GITHUB_REPOSITORY}" \
+            -p "${TARBALL}" \
+            -p "SHA256SUMS.txt" \
+            -D dist/go \
+            --clobber
+          (
+            cd dist/go
+            grep -E "[[:space:]]+${TARBALL}$" SHA256SUMS.txt > go.sha256
+            test "$(wc -l < go.sha256 | tr -d ' ')" -eq 1
+            sha256sum -c go.sha256
+            rm -f SHA256SUMS.txt go.sha256
+          )
+          tar -xzf "dist/go/${TARBALL}" -C go-unpack
+          rm -rf bindings/go/prebuilt
+          cp -R "go-unpack/spolia-go-cgo-${VERSION}/prebuilt" bindings/go/prebuilt
+          COUNT="$(find bindings/go/prebuilt -name libspolia_ffi.a | wc -l | tr -d ' ')"
+          if [ "${COUNT}" -ne 5 ]; then
+            echo "ERROR: expected 5 Go prebuilt static archives, found ${COUNT}" >&2
+            exit 1
+          fi
+          SIZE_MB="$(du -sm bindings/go | awk '{print $1}')"
+          echo "Unpacked bindings/go module size: ${SIZE_MB} MiB (proxy.golang.org limit: 500 MiB)"
+          if [ "${SIZE_MB}" -ge 450 ]; then
+            echo "ERROR: bindings/go size ${SIZE_MB} MiB approaches 500 MiB Go proxy ceiling" >&2
+            exit 1
+          fi
+          (cd bindings/go && CGO_ENABLED=1 go test -v ./...)
+          rm -rf dist go-unpack
+      - name: Push immutable bindings/go/vX.Y.Z tag and warm Go module proxy
+        if: needs.preflight-publish.outputs.dry_run == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ needs.preflight-publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          GO_TAG="bindings/go/v${VERSION}"
+          if git ls-remote --tags origin "refs/tags/bindings/go/v${VERSION}" | grep -q "refs/tags/bindings/go/v${VERSION}$"; then
+            echo "Tag ${GO_TAG} already exists on origin; keeping immutable release intact."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f bindings/go/prebuilt/*/libspolia_ffi.a
+          git commit -m "chore(go): bundle prebuilt static archives for ${GO_TAG}"
+          git tag -a "${GO_TAG}" -m "spolia Go cgo SDK v${VERSION}"
+          git push origin "refs/tags/bindings/go/v${VERSION}"
+          curl -fsSL "https://proxy.golang.org/github.com/${GITHUB_REPOSITORY}/bindings/go/@v/v${VERSION}.info" >/dev/null || true

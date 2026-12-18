@@ -1,0 +1,726 @@
+name: Release Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create or update a draft GitHub Release for manual runs"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  preflight-release:
+    name: SemVer, Immutability & Hygiene Preflight
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Verify SemVer tag & manifest version parity
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            if ! [[ "${GITHUB_REF_NAME}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "ERROR: tag '${GITHUB_REF_NAME}' must match SemVer vX.Y.Z or vX.Y.Z-pre" >&2
+              exit 1
+            fi
+            OUT="$(python3 scripts/release_version.py --check "${GITHUB_REF_NAME}")"
+          else
+            OUT="$(python3 scripts/release_version.py --check)"
+          fi
+          VERSION="$(printf '%s\n' "$OUT" | awk -F= '$1=="version"{print $2}')"
+          PRERELEASE="$(printf '%s\n' "$OUT" | awk -F= '$1=="prerelease"{print $2}')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Validated release version=${VERSION} prerelease=${PRERELEASE}"
+      - name: Guard immutable published GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if IS_DRAFT="$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "${IS_DRAFT}" = "false" ]; then
+              echo "ERROR: Immutable published release ${GITHUB_REF_NAME} already exists; bump to a new SemVer tag instead of mutating published assets." >&2
+              exit 1
+            fi
+            echo "Found existing draft release ${GITHUB_REF_NAME}; proceeding."
+          else
+            echo "No prior GitHub Release for ${GITHUB_REF_NAME}; ready for immutable publication."
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify formatting and packaging shackles
+        run: |
+          cargo fmt --all -- --check
+          cargo test -p spolia --test shackle_workspace_packaging --test shackle_workflow_scripts
+
+  build-python-wheels:
+    name: Python abi3 Wheel (${{ matrix.target }})
+    needs: [preflight-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            manylinux: "2_28"
+            artifact: wheels-linux-x86_64-gnu
+            sdist: true
+            smoke: true
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            manylinux: "2_28"
+            artifact: wheels-linux-aarch64-gnu
+            sdist: false
+            smoke: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            manylinux: musllinux_1_2
+            artifact: wheels-linux-x86_64-musl
+            sdist: false
+            smoke: false
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            manylinux: musllinux_1_2
+            artifact: wheels-linux-aarch64-musl
+            sdist: false
+            smoke: false
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            manylinux: auto
+            artifact: wheels-macos-aarch64
+            sdist: false
+            smoke: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            manylinux: auto
+            artifact: wheels-macos-x86_64
+            sdist: false
+            smoke: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            manylinux: auto
+            artifact: wheels-windows-x86_64
+            sdist: false
+            smoke: true
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            manylinux: auto
+            artifact: wheels-windows-aarch64
+            sdist: false
+            smoke: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build Python sdist
+        if: matrix.sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/spolia-py
+          command: sdist
+          args: --out ../../dist/python
+      - name: Build Python abi3 wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/spolia-py
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out ../../dist/python
+      - name: Smoke-test installed wheel in clean venv
+        if: matrix.smoke
+        shell: bash
+        run: |
+          python -m venv .wheel-smoke-venv
+          if [ -x ".wheel-smoke-venv/bin/python" ]; then
+            VENV_PY=".wheel-smoke-venv/bin/python"
+          else
+            VENV_PY=".wheel-smoke-venv/Scripts/python.exe"
+          fi
+          "$VENV_PY" -m pip install --no-index --only-binary :all: --find-links dist/python spolia
+          "$VENV_PY" - <<'PY'
+          import asyncio
+          import gzip
+          import json
+          import spolia
+
+          engine = spolia.Engine()
+          body = b'{"model":"gpt-4o","messages":[{"role":"user","content":"hello wheel"}]}'
+          env = b'{"request_id":"ci","model_name":"gpt-4o"}'
+          dual = engine.analyze_dual(body, env, summary_only=True)
+          assert dual.summary.supported and dual.summary.prompt_tokens > 0
+          assert json.loads(dual.json_bytes)["summary"]["prompt_tokens"] == dual.summary.prompt_tokens
+
+          async def verify_async() -> None:
+              dual_async = await engine.analyze_dual_async(body, env, summary_only=True)
+              assert dual_async.json_bytes == dual.json_bytes
+              assert dual_async.summary.prompt_tokens == dual.summary.prompt_tokens
+              chunks = [
+                  chunk
+                  async for chunk in engine.analyze_stream_async(
+                      body, env, summary_only=True, compression="gzip"
+                  )
+              ]
+              assert gzip.decompress(b"".join(chunks)) == dual.json_bytes
+
+          asyncio.run(verify_async())
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/python/*
+
+  build-node-prebuilds:
+    name: Node-API v8 Prebuild (${{ matrix.triple }})
+    needs: [preflight-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            zig_target: x86_64-unknown-linux-gnu.2.28
+            triple: linux-x64-gnu
+            cdylib: libspolia_node.so
+            use_zig: true
+            musl: false
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            zig_target: aarch64-unknown-linux-gnu.2.28
+            triple: linux-arm64-gnu
+            cdylib: libspolia_node.so
+            use_zig: true
+            musl: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            zig_target: x86_64-unknown-linux-musl
+            triple: linux-x64-musl
+            cdylib: libspolia_node.so
+            use_zig: true
+            musl: true
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            zig_target: aarch64-unknown-linux-musl
+            triple: linux-arm64-musl
+            cdylib: libspolia_node.so
+            use_zig: true
+            musl: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            zig_target: aarch64-apple-darwin
+            triple: darwin-arm64
+            cdylib: libspolia_node.dylib
+            use_zig: false
+            musl: false
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            zig_target: x86_64-apple-darwin
+            triple: darwin-x64
+            cdylib: libspolia_node.dylib
+            use_zig: false
+            musl: false
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            zig_target: x86_64-pc-windows-msvc
+            triple: win32-x64-msvc
+            cdylib: spolia_node.dll
+            use_zig: false
+            musl: false
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            zig_target: aarch64-pc-windows-msvc
+            triple: win32-arm64-msvc
+            cdylib: spolia_node.dll
+            use_zig: false
+            musl: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: node-${{ matrix.triple }}
+      - name: Setup Python for Zig cross-compiler
+        if: matrix.use_zig
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install cargo-zigbuild & ziglang wheel
+        if: matrix.use_zig
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check cargo-zigbuild
+          python3 -m ziglang version
+          cargo zigbuild --help >/dev/null
+      - name: Build spolia-node cdylib
+        shell: bash
+        run: |
+          if [ "${{ matrix.musl }}" = "true" ]; then
+            export RUSTFLAGS="-C target-feature=-crt-static"
+          fi
+          if [ "${{ matrix.use_zig }}" = "true" ]; then
+            cargo zigbuild --release -p spolia-node --target "${{ matrix.zig_target }}"
+          else
+            cargo build --release -p spolia-node --target "${{ matrix.target }}"
+          fi
+      - name: Stage prebuild binary and per-platform archive
+        shell: bash
+        run: |
+          VERSION="${{ needs.preflight-release.outputs.version }}"
+          mkdir -p "dist/node-raw/${{ matrix.triple }}" dist/node-tarballs
+          cp "target/${{ matrix.target }}/release/${{ matrix.cdylib }}" "dist/node-raw/${{ matrix.triple }}/spolia_node.node"
+          tar -C dist/node-raw -czf "dist/node-tarballs/spolia-node-${VERSION}-${{ matrix.triple }}.tar.gz" "${{ matrix.triple }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-raw-${{ matrix.triple }}
+          path: dist/node-raw/${{ matrix.triple }}/spolia_node.node
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-tarball-${{ matrix.triple }}
+          path: dist/node-tarballs/*
+
+  package-node-universal:
+    name: Assemble & Smoke-Test Universal Node Prebuild Package
+    needs: [preflight-release, build-node-prebuilds]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: node-raw-*
+          path: downloaded-node-raw
+      - name: Populate crates/spolia-node/prebuilds and run npm pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.preflight-release.outputs.version }}"
+          mkdir -p crates/spolia-node/prebuilds dist/node-universal
+          for dir in downloaded-node-raw/node-raw-*; do
+            triple="${dir##*node-raw-}"
+            mkdir -p "crates/spolia-node/prebuilds/${triple}"
+            cp "${dir}/spolia_node.node" "crates/spolia-node/prebuilds/${triple}/spolia_node.node"
+          done
+          COUNT="$(find crates/spolia-node/prebuilds -name spolia_node.node | wc -l | tr -d ' ')"
+          if [ "${COUNT}" -ne 8 ]; then
+            echo "ERROR: expected 8 Node prebuild binaries, found ${COUNT}" >&2
+            exit 1
+          fi
+          ls -la crates/spolia-node/prebuilds/*/spolia_node.node
+          TGZ="$(cd crates/spolia-node && npm pack --silent)"
+          mv "crates/spolia-node/${TGZ}" "dist/node-universal/spolia-node-${VERSION}-universal.tgz"
+      - name: Smoke-test zero-compile npm install in isolated directory
+        shell: bash
+        run: |
+          PKG_ABS="$(pwd)/$(ls dist/node-universal/spolia-node-*-universal.tgz)"
+          mkdir -p /tmp/spolia-node-smoke
+          cd /tmp/spolia-node-smoke
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$PKG_ABS"
+          node - <<'JS'
+          const assert = require("node:assert/strict");
+          const zlib = require("node:zlib");
+          const { Engine } = require("spolia");
+
+          (async () => {
+            const engine = new Engine();
+            const body = Buffer.from('{"model":"gpt-4o","messages":[{"role":"user","content":"hello node"}]}');
+            const env = '{"request_id":"ci","model_name":"gpt-4o"}';
+            const { summary, jsonBytes } = await engine.analyzeDualAsync(body, env, { summaryOnly: true });
+            assert.equal(summary.supported, true);
+            assert.ok(summary.promptTokens > 0);
+            assert.ok(jsonBytes.length > 0);
+            const chunks = [];
+            for await (const chunk of engine.analyzeStream(body, env, { summaryOnly: true, compression: "gzip" })) {
+              chunks.push(chunk);
+            }
+            assert.equal(Buffer.compare(zlib.gunzipSync(Buffer.concat(chunks)), jsonBytes), 0);
+          })();
+          JS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-universal-package
+          path: dist/node-universal/*
+
+  build-ffi-and-cli:
+    name: C-ABI FFI, Go Staticlib & CLI (${{ matrix.target }})
+    needs: [preflight-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            zig_target: x86_64-unknown-linux-gnu.2.28
+            use_zig: true
+            musl: false
+            windows: false
+            ffi_only: false
+            go_target: linux_amd64
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.so
+            pc_libs_private: "-ldl -lm -lpthread"
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            zig_target: aarch64-unknown-linux-gnu.2.28
+            use_zig: true
+            musl: false
+            windows: false
+            ffi_only: false
+            go_target: linux_arm64
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.so
+            pc_libs_private: "-ldl -lm -lpthread"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            zig_target: x86_64-unknown-linux-musl
+            use_zig: true
+            musl: true
+            windows: false
+            ffi_only: false
+            go_target: ""
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.so
+            pc_libs_private: "-ldl -lm -lpthread"
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            zig_target: aarch64-unknown-linux-musl
+            use_zig: true
+            musl: true
+            windows: false
+            ffi_only: false
+            go_target: ""
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.so
+            pc_libs_private: "-ldl -lm -lpthread"
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            zig_target: aarch64-apple-darwin
+            use_zig: false
+            musl: false
+            windows: false
+            ffi_only: false
+            go_target: darwin_arm64
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.dylib
+            pc_libs_private: "-lSystem -lc -lm"
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            zig_target: x86_64-apple-darwin
+            use_zig: false
+            musl: false
+            windows: false
+            ffi_only: false
+            go_target: darwin_amd64
+            staticlib: libspolia_ffi.a
+            cdylib: libspolia_ffi.dylib
+            pc_libs_private: "-lSystem -lc -lm"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            zig_target: x86_64-pc-windows-msvc
+            use_zig: false
+            musl: false
+            windows: true
+            ffi_only: false
+            go_target: ""
+            staticlib: spolia_ffi.lib
+            cdylib: spolia_ffi.dll
+            pc_libs_private: "-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lsynchronization"
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            zig_target: aarch64-pc-windows-msvc
+            use_zig: false
+            musl: false
+            windows: true
+            ffi_only: false
+            go_target: ""
+            staticlib: spolia_ffi.lib
+            cdylib: spolia_ffi.dll
+            pc_libs_private: "-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lsynchronization"
+          - os: windows-latest
+            target: x86_64-pc-windows-gnu
+            zig_target: x86_64-pc-windows-gnu
+            use_zig: false
+            musl: false
+            windows: true
+            ffi_only: true
+            go_target: windows_amd64
+            staticlib: libspolia_ffi.a
+            cdylib: spolia_ffi.dll
+            pc_libs_private: "-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lsynchronization"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ffi-cli-${{ matrix.target }}
+      - name: Configure Windows MinGW PATH
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        shell: bash
+        run: echo "C:\msys64\mingw64\bin" >> "$GITHUB_PATH"
+      - name: Setup Python for Zig cross-compiler
+        if: matrix.use_zig
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install cargo-zigbuild & ziglang wheel
+        if: matrix.use_zig
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check cargo-zigbuild
+          python3 -m ziglang version
+          cargo zigbuild --help >/dev/null
+      - name: Build spolia-ffi and spolia-cli
+        shell: bash
+        run: |
+          if [ "${{ matrix.ffi_only }}" = "true" ]; then
+            cargo build --release -p spolia-ffi --target "${{ matrix.target }}"
+          elif [ "${{ matrix.musl }}" = "true" ]; then
+            cargo zigbuild --release -p spolia-cli --target "${{ matrix.zig_target }}"
+            RUSTFLAGS="-C target-feature=-crt-static" cargo zigbuild --release -p spolia-ffi --target "${{ matrix.zig_target }}"
+          elif [ "${{ matrix.use_zig }}" = "true" ]; then
+            cargo zigbuild --release -p spolia-ffi -p spolia-cli --target "${{ matrix.zig_target }}"
+          else
+            cargo build --release -p spolia-ffi -p spolia-cli --target "${{ matrix.target }}"
+          fi
+      - name: Package C-ABI FFI SDK, CLI archive, and Go staticlib
+        shell: bash
+        run: |
+          VERSION="${{ needs.preflight-release.outputs.version }}"
+          TARGET="${{ matrix.target }}"
+          REL="target/${TARGET}/release"
+          mkdir -p dist/archives
+
+          if [ -n "${{ matrix.go_target }}" ]; then
+            mkdir -p "dist/go-prebuilt/${{ matrix.go_target }}"
+            cp "${REL}/${{ matrix.staticlib }}" "dist/go-prebuilt/${{ matrix.go_target }}/libspolia_ffi.a"
+          fi
+
+          if [ "${{ matrix.ffi_only }}" = "true" ]; then
+            exit 0
+          fi
+
+          # C-ABI FFI SDK bundle
+          FFI_ROOT="staging/spolia-c-ffi-${VERSION}-${TARGET}"
+          mkdir -p "${FFI_ROOT}/include" "${FFI_ROOT}/lib/pkgconfig"
+          cp crates/spolia-ffi/include/spolia.h "${FFI_ROOT}/include/"
+          cp "${REL}/${{ matrix.staticlib }}" "${FFI_ROOT}/lib/"
+          if [ "${{ matrix.windows }}" = "true" ]; then
+            mkdir -p "${FFI_ROOT}/bin"
+            cp "${REL}/${{ matrix.cdylib }}" "${FFI_ROOT}/bin/"
+            if [ -f "${REL}/spolia_ffi.dll.lib" ]; then
+              cp "${REL}/spolia_ffi.dll.lib" "${FFI_ROOT}/lib/"
+            fi
+          else
+            cp "${REL}/${{ matrix.cdylib }}" "${FFI_ROOT}/lib/"
+          fi
+          cp LICENSE-MIT LICENSE-APACHE NOTICE "${FFI_ROOT}/"
+          cat > "${FFI_ROOT}/lib/pkgconfig/spolia-ffi.pc" <<EOF
+          prefix=\${pcfiledir}/../..
+          libdir=\${prefix}/lib
+          includedir=\${prefix}/include
+
+          Name: spolia-ffi
+          Description: Zero-I/O LLM context anatomy and prefix-cache attribution C-ABI library
+          Version: ${VERSION}
+          Libs: -L\${libdir} -lspolia_ffi
+          Libs.private: ${{ matrix.pc_libs_private }}
+          Cflags: -I\${includedir}
+          EOF
+
+          # Standalone CLI archive
+          CLI_ROOT="staging/spolia-cli-${VERSION}-${TARGET}"
+          mkdir -p "${CLI_ROOT}"
+          if [ "${{ matrix.windows }}" = "true" ]; then
+            cp "${REL}/spolia.exe" "${CLI_ROOT}/"
+          else
+            cp "${REL}/spolia" "${CLI_ROOT}/"
+          fi
+          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE "${CLI_ROOT}/"
+
+          if [ "${{ matrix.windows }}" = "true" ]; then
+            (cd staging && 7z a -tzip "../dist/archives/spolia-c-ffi-${VERSION}-${TARGET}.zip" "spolia-c-ffi-${VERSION}-${TARGET}")
+            (cd staging && 7z a -tzip "../dist/archives/spolia-cli-${VERSION}-${TARGET}.zip" "spolia-cli-${VERSION}-${TARGET}")
+          else
+            tar -C staging -czf "dist/archives/spolia-c-ffi-${VERSION}-${TARGET}.tar.gz" "spolia-c-ffi-${VERSION}-${TARGET}"
+            tar -C staging -czf "dist/archives/spolia-cli-${VERSION}-${TARGET}.tar.gz" "spolia-cli-${VERSION}-${TARGET}"
+          fi
+      - name: Upload C-ABI FFI & CLI archives
+        if: "!matrix.ffi_only"
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffi-cli-${{ matrix.target }}
+          path: dist/archives/*
+      - name: Upload Go prebuilt staticlib
+        if: matrix.go_target != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-prebuilt-${{ matrix.go_target }}
+          path: dist/go-prebuilt/${{ matrix.go_target }}/libspolia_ffi.a
+
+  package-go-sdk:
+    name: Assemble Zero-Compile Go cgo SDK Bundle
+    needs: [preflight-release, build-ffi-and-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: go-prebuilt-*
+          path: downloaded-go-prebuilt
+      - name: Assemble spolia-go-cgo tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.preflight-release.outputs.version }}"
+          STAGE="staging/spolia-go-cgo-${VERSION}"
+          mkdir -p "${STAGE}/include" "${STAGE}/prebuilt" dist/go
+          cp bindings/go/go.mod bindings/go/*.go "${STAGE}/"
+          cp bindings/go/include/spolia.h "${STAGE}/include/"
+          cp LICENSE-MIT LICENSE-APACHE NOTICE "${STAGE}/"
+          for dir in downloaded-go-prebuilt/go-prebuilt-*; do
+            plat="${dir##*go-prebuilt-}"
+            mkdir -p "${STAGE}/prebuilt/${plat}"
+            cp "${dir}/libspolia_ffi.a" "${STAGE}/prebuilt/${plat}/libspolia_ffi.a"
+          done
+          COUNT="$(find "${STAGE}/prebuilt" -name libspolia_ffi.a | wc -l | tr -d ' ')"
+          if [ "${COUNT}" -ne 5 ]; then
+            echo "ERROR: expected 5 Go prebuilt static archives, found ${COUNT}" >&2
+            exit 1
+          fi
+          ls -la "${STAGE}/prebuilt"/*/libspolia_ffi.a
+          tar -C staging -czf "dist/go/spolia-go-cgo-${VERSION}.tar.gz" "spolia-go-cgo-${VERSION}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-cgo-sdk
+          path: dist/go/*
+
+  smoke-test-go-sdk:
+    name: Rust-Free Go cgo SDK Smoke Test (${{ matrix.os }})
+    needs: [package-go-sdk]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "stable"
+          cache: false
+      - name: Configure Windows MinGW PATH for Go cgo
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "C:\msys64\mingw64\bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with:
+          name: go-cgo-sdk
+          path: downloaded-go-sdk
+      - name: Unpack Go cgo SDK and run go test without Rust
+        shell: bash
+        run: |
+          mkdir -p go-smoke
+          tar -xzf downloaded-go-sdk/spolia-go-cgo-*.tar.gz -C go-smoke
+          cd go-smoke/spolia-go-cgo-*
+          CGO_ENABLED=1 go test -v ./...
+
+  publish-release:
+    name: Audit Inventory, Checksum & Publish Immutable Release
+    needs:
+      - preflight-release
+      - build-python-wheels
+      - build-node-prebuilds
+      - package-node-universal
+      - build-ffi-and-cli
+      - package-go-sdk
+      - smoke-test-go-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: all-artifacts
+      - name: Audit 35-package inventory and generate verified SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.preflight-release.outputs.version }}"
+          mkdir -p release-assets
+          find all-artifacts -type f \( -name '*.whl' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) -exec cp {} release-assets/ \;
+
+          check_count() {
+            local label="$1" expected="$2" pattern="$3"
+            local actual
+            actual="$(find release-assets -maxdepth 1 -type f -name "${pattern}" | wc -l | tr -d ' ')"
+            if [ "${actual}" -ne "${expected}" ]; then
+              echo "ERROR: inventory mismatch for ${label} (${pattern}): expected ${expected}, got ${actual}" >&2
+              ls -la release-assets >&2
+              exit 1
+            fi
+          }
+
+          check_count "Python wheels" 8 "spolia-*.whl"
+          check_count "Python sdist" 1 "spolia-[0-9]*.tar.gz"
+          check_count "Node universal tarball" 1 "spolia-node-${VERSION}-universal.tgz"
+          check_count "Node per-platform tarballs" 8 "spolia-node-${VERSION}-*.tar.gz"
+          check_count "C FFI SDK archives" 8 "spolia-c-ffi-${VERSION}-*"
+          check_count "CLI archives" 8 "spolia-cli-${VERSION}-*"
+          check_count "Go cgo zero-compile SDK" 1 "spolia-go-cgo-${VERSION}.tar.gz"
+
+          TOTAL="$(find release-assets -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "${TOTAL}" -ne 35 ]; then
+            echo "ERROR: expected 35 release packages total, got ${TOTAL}" >&2
+            exit 1
+          fi
+
+          (cd release-assets && sha256sum * | sort -k2 > /tmp/SHA256SUMS.txt && mv /tmp/SHA256SUMS.txt SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          ls -lh release-assets
+          cat release-assets/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spolia-release-bundle
+          path: release-assets/*
+      - name: Publish immutable GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.preflight-release.outputs.version }}
+          name: spolia v${{ needs.preflight-release.outputs.version }}
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          generate_release_notes: true
+          prerelease: ${{ needs.preflight-release.outputs.is_prerelease == 'true' }}
+          draft: ${{ !startsWith(github.ref, 'refs/tags/v') }}

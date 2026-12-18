@@ -1,0 +1,30 @@
+[package]
+name = "spolia-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+publish = false
+description = "PyO3 abi3 Python native bindings for the spolia LLM context analysis engine"
+
+[lib]
+name = "spolia_py"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+wheel = ["pyo3/generate-import-lib"]
+
+[dependencies]
+spolia = { version = "0.1.0", path = "../spolia" }
+pyo3.workspace = true
+
+[build-dependencies]
+pyo3-build-config.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
