@@ -1,0 +1,34 @@
+name: Feature Request
+description: Propose a protocol extension, declarative harness rule, profiler insight, or binding enhancement
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Protocol / Provider Extension
+        - Declarative Agent-Harness Rule
+        - Agent Profiler Insights
+        - Multimodal Pricing / Media
+        - Language Bindings / CLI
+        - Performance / Streaming
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem & Use Case
+      description: What gateway, billing, or agent-observability problem does this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe the expected wire format, API shape, or declarative rule behavior (keeping zero-I/O and O(N) deterministic constraints in mind).
+    validations:
+      required: true

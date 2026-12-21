@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/wangweiX/spolia/security/advisories/new
+    about: Privately report memory-safety, FFI/N-API soundness, or O(N) DoS vulnerabilities instead of opening a public issue.
+  - name: Documentation & Usage Guide
+    url: https://github.com/wangweiX/spolia#readme
+    about: Review execution modes, multi-language quickstarts, benchmarks, and schema v1 capabilities.

@@ -328,3 +328,9 @@ cargo build --workspace --lib && cargo test --workspace
 # 运行 Release 吞吐与 256 MiB 多线程缩放基准
 cargo run --release -p spolia --example bench_throughput --offline
 ```
+
+## 参与贡献、安全披露与开源许可
+
+- **参与贡献**：请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) 了解架构不变量、社区行为准则、多语言同步规范与本地 7 项验证门禁。
+- **安全披露**：如发现内存安全、FFI/N-API 健全性或算法复杂度 DoS 漏洞，请按 [SECURITY.md](SECURITY.md) 通过私密通道披露。
+- **开源许可**：采用 [MIT](LICENSE-MIT) 与 [Apache-2.0](LICENSE-APACHE) 双许可协议，第三方声明见 [NOTICE](NOTICE)。

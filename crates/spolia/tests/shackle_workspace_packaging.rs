@@ -61,14 +61,46 @@ fn shackle_single_root_agents_md_and_zero_claude_md_files() {
         return;
     }
 
-    for required in ["AGENTS.md", "README.md", "README.zh-CN.md"] {
-        let content = fs::read_to_string(root.join(required))
-            .unwrap_or_else(|e| panic!("workspace root missing {required}: {e}"));
+    for required in [
+        "AGENTS.md",
+        "README.md",
+        "README.zh-CN.md",
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        ".github/dependabot.yml",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/release.yml",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
+        ".github/ISSUE_TEMPLATE/feature_request.yml",
+    ] {
+        let content = fs::read_to_string(root.join(required)).unwrap_or_else(|e| {
+            panic!("workspace missing required doc/governance file {required}: {e}")
+        });
         assert!(
             !content.trim().is_empty(),
-            "workspace root {required} must be non-empty"
+            "workspace file {required} must be non-empty"
         );
     }
+
+    let advisory_url = "https://github.com/wangweiX/spolia/security/advisories/new";
+    for security_doc in ["SECURITY.md", ".github/ISSUE_TEMPLATE/config.yml"] {
+        let content = fs::read_to_string(root.join(security_doc))
+            .unwrap_or_else(|e| panic!("failed to read {security_doc}: {e}"));
+        assert!(
+            content.contains(advisory_url),
+            "{security_doc} must link GitHub Private Vulnerability Reporting ({advisory_url})"
+        );
+    }
+
+    let dependabot = fs::read_to_string(root.join(".github/dependabot.yml"))
+        .expect("read .github/dependabot.yml");
+    assert!(
+        dependabot.contains("package-ecosystem: \"cargo\"")
+            && dependabot.contains("package-ecosystem: \"github-actions\""),
+        ".github/dependabot.yml must monitor both cargo and github-actions ecosystems"
+    );
 
     let mut files = Vec::new();
     collect_repo_text_files(&root, &mut files);
@@ -116,6 +148,13 @@ fn shackle_subcrate_legal_files_match_workspace_root() {
         let root_bytes =
             fs::read(root.join(name)).unwrap_or_else(|e| panic!("missing root {name}: {e}"));
         assert!(!root_bytes.is_empty(), "root {name} must be non-empty");
+        if name == "LICENSE-APACHE" {
+            let text = std::str::from_utf8(&root_bytes).expect("LICENSE-APACHE utf8");
+            assert!(
+                text.contains("APPENDIX: How to apply the Apache License to your work."),
+                "LICENSE-APACHE must retain canonical verbatim Apache-2.0 text"
+            );
+        }
         for crate_rel in WORKSPACE_CRATES {
             let sub_path = root.join(crate_rel).join(name);
             let sub_bytes =

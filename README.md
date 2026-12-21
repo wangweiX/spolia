@@ -328,3 +328,9 @@ cargo build --workspace --lib && cargo test --workspace
 # Run release throughput & 256 MiB thread-scaling benchmark
 cargo run --release -p spolia --example bench_throughput --offline
 ```
+
+## Contributing, Security & License
+
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for workspace invariants, polyglot sync rules, community standards, and required local verification gates.
+- **Security**: Report suspected memory-safety, FFI/N-API soundness, or algorithmic DoS vulnerabilities privately per [SECURITY.md](SECURITY.md).
+- **License**: Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option; see [NOTICE](NOTICE) for third-party attributions.

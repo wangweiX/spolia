@@ -1,0 +1,68 @@
+name: Bug Report
+description: Report a deterministic bug, protocol parsing mismatch, or language binding failure
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Privacy & Security Notice**
+        > - Please **scrub all API keys, `Authorization` headers, and proprietary prompts** from any attached LLM request JSON.
+        > - For suspected memory-safety, FFI/N-API soundness, or $O(N)$ DoS vulnerabilities, use [GitHub Private Vulnerability Reporting](https://github.com/wangweiX/spolia/security/advisories/new) instead.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Crate / Binding
+      options:
+        - spolia (Rust core)
+        - spolia-cli
+        - spolia-py (Python abi3)
+        - spolia-node (Node.js / TypeScript)
+        - bindings/go (Go cgo)
+        - spolia-ffi (C11 / C++17)
+        - CI / Packaging
+    validations:
+      required: true
+
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Wire Protocol / Subsystem
+      options:
+        - OpenAI Chat Completions
+        - OpenAI Responses (/v1/responses)
+        - Anthropic Messages (/v1/messages)
+        - Google Gemini (generateContent)
+        - Agent Harness / Profiler Insights
+        - Streaming / Compression
+        - Other / N/A
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Version & Environment
+      description: spolia version, OS/arch, and language runtime version
+      placeholder: "spolia 0.1.0, Linux x86_64, Python 3.13 / Node 22 / Go 1.24"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Scrubbed Reproduction
+      description: Provide a minimal sanitized request JSON / envelope or code snippet that reproduces the issue.
+      placeholder: |
+        {"model":"gpt-4o","messages":[{"role":"user","content":"..."}]}
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe the expected token counts, spans, insights, or return values versus what occurred.
+    validations:
+      required: true

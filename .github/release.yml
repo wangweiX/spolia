@@ -1,0 +1,32 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - chore
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+    - title: Security
+      labels:
+        - security
+    - title: Features & Protocol Coverage
+      labels:
+        - enhancement
+        - feature
+    - title: Performance & Streaming
+      labels:
+        - performance
+    - title: Polyglot Bindings & CLI
+      labels:
+        - bindings
+    - title: Bug Fixes
+      labels:
+        - bug
+        - fix
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other Changes
+      labels:
+        - "*"
