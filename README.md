@@ -159,12 +159,12 @@ media = engine.extract_media_binary(raw_body, slot=0)
 Install from npm or the universal zero-compile tarball from GitHub Releases (auto-resolves `prebuilds/<platform>-<arch>[-<libc>]/spolia_node.node`, zero `node-gyp`, zero `postinstall` scripts):
 
 ```bash
-npm install spolia
+npm install spolia-node
 # or offline from GitHub Releases: npm install ./spolia-node-0.1.0-universal.tgz
 ```
 
 ```ts
-import { BoundedParallelExecutor, Engine, TokenCache } from 'spolia';
+import { BoundedParallelExecutor, Engine, TokenCache } from 'spolia-node';
 
 const cache = new TokenCache(16_384);
 const executor = new BoundedParallelExecutor(8);

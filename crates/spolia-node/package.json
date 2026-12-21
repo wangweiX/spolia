@@ -1,8 +1,11 @@
 {
-  "name": "spolia",
+  "name": "spolia-node",
   "version": "0.1.0",
   "description": "Zero-I/O LLM request context anatomy, token calibration, and prefix-cache attribution engine (Node-API v8)",
   "license": "MIT OR Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "files": [

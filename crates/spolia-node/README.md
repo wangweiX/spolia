@@ -1,4 +1,4 @@
-# spolia (Node.js / TypeScript)
+# spolia-node (Node.js / TypeScript)
 
 Zero-I/O LLM request context anatomy, token calibration, prefix-cache attribution, multimodal pricing, and Agent Profiler diagnostics engine (`schema_version = 1`), shipped as a zero-dependency Node-API v8 (`Node 18+`, Bun, Deno) prebuilt native addon.
 
@@ -7,14 +7,14 @@ Zero-I/O LLM request context anatomy, token calibration, prefix-cache attributio
 Install from npm or the universal zero-compile prebuild tarball from GitHub Releases (no Rust compiler, no `node-gyp`, no `postinstall` script):
 
 ```bash
-npm install spolia
+npm install spolia-node
 # or offline from GitHub Releases: npm install ./spolia-node-0.1.0-universal.tgz
 ```
 
 ## Quickstart
 
 ```js
-const { Engine, TokenCache, BoundedParallelExecutor } = require('spolia');
+const { Engine, TokenCache, BoundedParallelExecutor } = require('spolia-node');
 
 const cache = new TokenCache(16_384);
 const executor = new BoundedParallelExecutor(8);

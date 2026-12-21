@@ -350,7 +350,7 @@ jobs:
           node - <<'JS'
           const assert = require("node:assert/strict");
           const zlib = require("node:zlib");
-          const { Engine } = require("spolia");
+          const { Engine } = require("spolia-node");
 
           (async () => {
             const engine = new Engine();

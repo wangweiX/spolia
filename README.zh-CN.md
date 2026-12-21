@@ -159,12 +159,12 @@ media = engine.extract_media_binary(raw_body, slot=0)
 通过 npm 或 GitHub Releases 通用预编译包安装（自动匹配 `prebuilds/<platform>-<arch>[-<libc>]/spolia_node.node`，零 `node-gyp` 编译、零 `postinstall` 脚本）：
 
 ```bash
-npm install spolia
+npm install spolia-node
 # 或离线安装 GitHub Releases 产物：npm install ./spolia-node-0.1.0-universal.tgz
 ```
 
 ```ts
-import { BoundedParallelExecutor, Engine, TokenCache } from 'spolia';
+import { BoundedParallelExecutor, Engine, TokenCache } from 'spolia-node';
 
 const cache = new TokenCache(16_384);
 const executor = new BoundedParallelExecutor(8);

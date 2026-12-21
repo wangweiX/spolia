@@ -286,10 +286,19 @@ fn shackle_polyglot_packaging_manifests_and_headers_stay_synced() {
     let pkg_json = fs::read_to_string(root.join("crates/spolia-node/package.json"))
         .expect("read crates/spolia-node/package.json");
     assert!(
+        pkg_json.contains("\"name\": \"spolia-node\""),
+        "crates/spolia-node/package.json must declare top-level name spolia-node"
+    );
+    assert!(
         pkg_json.contains(&format!("\"version\": \"{version}\"")),
         "crates/spolia-node/package.json version must match workspace version {version}"
     );
-    assert!(root.join("crates/spolia-node/index.js").is_file());
+    let node_index = fs::read_to_string(root.join("crates/spolia-node/index.js"))
+        .expect("read crates/spolia-node/index.js");
+    assert!(
+        !node_index.contains("@spolia/"),
+        "crates/spolia-node/index.js must not probe third-party @spolia/ scope"
+    );
     assert!(root.join("crates/spolia-node/index.d.ts").is_file());
 
     let dep_needle = format!("spolia = {{ version = \"{version}\", path = \"../spolia\" }}");

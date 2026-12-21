@@ -254,8 +254,8 @@ jobs:
             npm publish "${TARBALL}" --dry-run --tag "${NPM_DIST_TAG}"
             exit 0
           fi
-          if npm view "spolia@${VERSION}" version >/dev/null 2>&1; then
-            echo "spolia@${VERSION} is already published on npm; skipping."
+          if npm view "spolia-node@${VERSION}" version >/dev/null 2>&1; then
+            echo "spolia-node@${VERSION} is already published on npm; skipping."
             exit 0
           fi
           npm install -g npm@latest
@@ -415,4 +415,5 @@ jobs:
           git commit -m "chore(go): bundle prebuilt static archives for ${GO_TAG}"
           git tag -a "${GO_TAG}" -m "spolia Go cgo SDK v${VERSION}"
           git push origin "refs/tags/bindings/go/v${VERSION}"
-          curl -fsSL "https://proxy.golang.org/github.com/${GITHUB_REPOSITORY}/bindings/go/@v/v${VERSION}.info" >/dev/null || true
+          GO_ESCAPED_REPO="$(printf '%s' "${GITHUB_REPOSITORY}" | perl -pe 's/([A-Z])/!\L$1/g')"
+          curl -fsSL "https://proxy.golang.org/github.com/${GO_ESCAPED_REPO}/bindings/go/@v/v${VERSION}.info" >/dev/null || true

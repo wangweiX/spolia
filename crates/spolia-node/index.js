@@ -43,7 +43,7 @@ function resolveRuntimeTriple() {
 
 function tryResolveOptionalPkg(triple) {
   try {
-    return require.resolve(`@spolia/${triple}`);
+    return require.resolve(`spolia-node-${triple}`);
   } catch {
     return null;
   }
