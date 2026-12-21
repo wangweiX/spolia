@@ -142,8 +142,8 @@ pub use types::{
     LowEfficiencyItem, MAX_ANALYZE_BODY_BYTES, MAX_COMPRESSION_LEVEL, MAX_DOM_NODES, MAX_IMAGE_DIM,
     MAX_PRETTY_PRINT_JSON_CHARS, McpServerStat, MediaBinaryOutcome, MediaBinaryRequest,
     MediaBinaryStatus, MediaSlotCounter, MediaType, MediaUrlPolicy, ModalityWeights, OriginRole,
-    RedundancyInsights, ReportHotSummary, RequestConfig, ResolvedMediaBinary, RoleStat,
-    SCHEMA_VERSION, StreamCompression, TextFingerprint, ToolErrorStreak, ToolsInsights,
+    OutputFormat, RedundancyInsights, ReportHotSummary, RequestConfig, ResolvedMediaBinary,
+    RoleStat, SCHEMA_VERSION, StreamCompression, TextFingerprint, ToolErrorStreak, ToolsInsights,
     TurnSummary, VolatilePrefixSignal, VolatileSignalKind, WireRole, badge,
 };
 
@@ -162,6 +162,7 @@ mod tests {
         assert_send_sync_debug::<ReportHotSummary>();
         assert_send_sync_debug::<SpoliaError>();
         assert_send_sync_debug::<AnalysisDetail>();
+        assert_send_sync_debug::<OutputFormat>();
         assert_send_sync_debug::<StreamCompression>();
         assert_send_sync_debug::<CompressionOptions>();
         assert_send_sync_debug::<MediaUrlPolicy>();

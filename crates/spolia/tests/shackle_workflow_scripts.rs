@@ -184,6 +184,7 @@ fn shackle_workflow_embedded_scripts_have_valid_syntax() {
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
         ".github/workflows/publish.yml",
+        ".github/workflows/pages.yml",
     ] {
         let content = fs::read_to_string(root.join(wf)).expect("read workflow yaml");
         for (idx, script) in extract_workflow_run_scripts(&content)

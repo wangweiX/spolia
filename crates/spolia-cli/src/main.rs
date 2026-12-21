@@ -18,7 +18,7 @@ use serde_json::Value;
 use spolia::{
     AnalysisDetail, AnalysisInput, CompressionOptions, CountingMode, DEFAULT_COMPRESSION_LEVEL,
     Engine, Locale, MAX_ANALYZE_BODY_BYTES, MediaBinaryOutcome, MediaBinaryStatus, MediaUrlPolicy,
-    StreamCompression,
+    OutputFormat, StreamCompression,
 };
 
 const READ_CHUNK_BYTES: usize = 65_536;
@@ -353,7 +353,17 @@ fn resolve_analyze_compression(args: &AnalyzeArgs) -> Result<CompressionOptions>
     CompressionOptions::with_level(codec, level).context("invalid compression options")
 }
 
+fn resolve_analyze_format(args: &AnalyzeArgs) -> OutputFormat {
+    args.format.map(OutputFormat::from).unwrap_or_else(|| {
+        args.output
+            .as_deref()
+            .filter(|p| *p != Path::new("-"))
+            .map_or(OutputFormat::Json, OutputFormat::from_path_extension)
+    })
+}
+
 fn stream_analyze_to_writer<W: Write>(args: &AnalyzeArgs, mut writer: W) -> Result<()> {
+    let format = resolve_analyze_format(args);
     let compression = resolve_analyze_compression(args)?;
     let detail = if args.summary_only {
         AnalysisDetail::SummaryOnly
@@ -376,43 +386,26 @@ fn stream_analyze_to_writer<W: Write>(args: &AnalyzeArgs, mut writer: W) -> Resu
         without_builtin_harness: args.without_builtin_harness,
     })?;
     let (mut input, raw_body_bytes) = build_analysis_input(args, engine.max_body_bytes())?;
-    match raw_body_bytes {
-        Some(BoundedPayload::Bytes(ref bytes)) => {
-            engine.analyze_to_compressed_writer(
-                &mut writer,
-                &input,
-                Some(bytes),
-                None,
-                args.compact,
-                compression,
-            )?;
-        }
-        Some(BoundedPayload::OversizedNonEmpty) => {
-            if input.forced_counting_mode.is_none() {
-                input.forced_counting_mode = Some(CountingMode::Oversized);
-            }
-            engine.analyze_to_compressed_writer(
-                &mut writer,
-                &input,
-                None,
-                None,
-                args.compact,
-                compression,
-            )?;
-        }
-        None => {
-            let body_ref = input.request_body.as_deref().map(str::as_bytes);
-            engine.analyze_to_compressed_writer(
-                &mut writer,
-                &input,
-                body_ref,
-                None,
-                args.compact,
-                compression,
-            )?;
-        }
+    if matches!(raw_body_bytes, Some(BoundedPayload::OversizedNonEmpty))
+        && input.forced_counting_mode.is_none()
+    {
+        input.forced_counting_mode = Some(CountingMode::Oversized);
     }
-    if !compression.codec().is_compressed() {
+    let body_ref = match raw_body_bytes {
+        Some(BoundedPayload::Bytes(ref bytes)) => Some(bytes.as_slice()),
+        Some(BoundedPayload::OversizedNonEmpty) => None,
+        None => input.request_body.as_deref().map(str::as_bytes),
+    };
+    engine.analyze_formatted_to_compressed_writer(
+        &mut writer,
+        &input,
+        body_ref,
+        None,
+        format,
+        args.compact,
+        compression,
+    )?;
+    if !compression.codec().is_compressed() && format == OutputFormat::Json {
         writeln!(writer)?;
     }
     Ok(())

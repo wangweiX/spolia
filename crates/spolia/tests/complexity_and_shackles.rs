@@ -36,7 +36,10 @@ fn collect_all_repo_text_files(root: &Path, out: &mut Vec<PathBuf>) {
             }
             collect_all_repo_text_files(&path, out);
         } else {
-            if name_str == ".DS_Store" || path.extension().and_then(|e| e.to_str()) == Some("gz") {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if name_str == ".DS_Store"
+                || matches!(ext, "gz" | "png" | "webp" | "jpg" | "jpeg" | "gif" | "ico")
+            {
                 continue;
             }
             out.push(path);

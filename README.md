@@ -7,6 +7,14 @@ English | [简体中文](README.zh-CN.md)
 > [!IMPORTANT]
 > `crates/spolia` is `#![forbid(unsafe_code)]`, performs zero network or filesystem I/O at runtime, embeds a SHA-256-verified `o200k_base` BPE vocabulary (opt-out via `default-features = false`), and guarantees $O(N)$ linear-time bounds on adversarial inputs up to `256 MiB`.
 
+``` shell
+./spolia analyze -i docs/demo/multimodal_request.json --locale zh-CN -o report.html
+```
+
+**[Live Interactive Multimodal Demo & Offline JSON Viewer](https://wangweix.github.io/spolia/zh.html)**
+
+<a href="https://wangweix.github.io/spolia/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-en-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-en-light.png"><img alt="spolia Interactive Multimodal Block-Heatmap Workbench" src="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-en-dark.png"></picture></a>
+
 ## Key Capabilities
 
 | Capability | What `spolia` Delivers |
@@ -16,6 +24,7 @@ English | [简体中文](README.zh-CN.md)
 | **Mathematical Token Conservation** | `u128` Hamilton largest-remainder calibration guarantees `sum(items) == sum(categories) == prompt_tokens` and `sum(cached_tokens) == min(cache_read_tokens, prompt_tokens)`, alongside OpenAI/Claude/Gemini/Qwen-VL/DeepSeek multimodal pricing. |
 | **Cross-Request `TokenCache`** | Opt-in 32-shard Second-Chance Clock cache keyed by `(tokenizer_id, byte_len, sha256_128)` accelerates repeated system prompts, tool catalogs, and multi-turn histories across Stage-0 JSON ingress and Stage-1 tokenization. |
 | **Agent Profiler `insights`** | Four diagnostic panels (`cache`, `tools`, `redundancy`, `conversation`) detect volatile prefix timestamps/UUIDs, unused MCP tools, consecutive tool error streaks, duplicate file reads, and stale reasoning blocks. |
+| **Interactive HTML Block Heatmap** | Zero-network, XSS-safe single-file HTML report (`--format html` / `OutputFormat::Html`) streamed straight from Schema v1 JSON with squarified region treemap, chronological prefix-cache wafer, causal tool-call inspector, and clickable `insights` cross-highlighting. |
 | **Dual-Track Multi-Language Bindings** | Single-pass zero-copy streaming JSON emitter (`schema_version = 1`, bit-for-bit `serde_json` parity) paired with zero-`JSON.parse` native `HotSummary` structs across Rust, Python (`abi3` wheel), Node.js (`Node-API v8`), Go (`cgo` static SDK), and C11 (`spolia.h`). |
 
 ## Architecture & Execution Modes
@@ -104,6 +113,9 @@ spolia analyze \
 
 # Stream gzip-compressed Full JSON directly to disk (auto-detected from .gz, or pass --compress gzip|zlib|deflate --compress-level 0..9)
 spolia analyze --input request.json --model gpt-4o --compact --output report.json.gz
+
+# Render a self-contained offline interactive HTML block-heatmap report (auto-detected from .html/.htm/.html.gz, or pass -f/--format html)
+spolia analyze --input request.json --model gpt-4o --format html --output report.html
 
 # Extract inline media attachment at 0-based slot 0 directly to disk
 spolia media --input request.json --slot 0 --output attachment.png

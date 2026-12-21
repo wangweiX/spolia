@@ -7,6 +7,14 @@
 > [!IMPORTANT]
 > `crates/spolia` 强制 `#![forbid(unsafe_code)]`，运行时零网络与零磁盘 I/O，内置经 SHA-256 校验的 `o200k_base` BPE 词表（可通过 `default-features = false` 裁剪并回退至 `FallbackTokenizer`），对高达 `256 MiB` 的对抗性报文保持严格 $O(N)$ 线性时间上界。
 
+``` shell
+./spolia analyze -i docs/demo/multimodal_request.json --locale zh-CN -o report.html
+```
+
+**[在线交互式多模态热力图示例（支持本地拖入 JSON 离线检视）](https://wangweix.github.io/spolia/zh.html)**
+
+<a href="https://wangweix.github.io/spolia/zh.html"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-zh-dark.png"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-zh-light.png"><img alt="spolia 交互式多模态方块热力图工作台" src="https://raw.githubusercontent.com/wangweiX/spolia/main/docs/assets/heatmap-zh-dark.png"></picture></a>
+
 ## 核心能力
 
 | 能力维度 | `spolia` 提供的工程保障 |
@@ -16,6 +24,7 @@
 | **严格数学守恒与多模态计费** | 采用 `u128` Hamilton 最大余数校准，严格保证 `sum(items) == sum(categories) == prompt_tokens` 与 `sum(cached_tokens) == min(cache_read_tokens, prompt_tokens)`，内置 OpenAI/Claude/Gemini/Qwen-VL/DeepSeek 多模态视觉、音频、视频与 PDF 计费策略。 |
 | **跨请求分片 `TokenCache`** | 可选 32 分片 Second-Chance Clock 缓存，按 `(tokenizer_id, byte_len, sha256_128)` 隔离键在 Stage-0 JSON 入口与 Stage-1 分词层共享命中，大幅加速多轮对话固定前缀与重复工具声明。 |
 | **Agent Profiler 诊断洞察** | 四大 `insights` 面板（`cache`、`tools`、`redundancy`、`conversation`），精准捕获前缀易变时间戳/UUID、未用 MCP 工具、连续报错工具链、重复读文件与过期思考链。 |
+| **交互式 HTML 方块热力图报告** | 零外链、防脚本逃逸的单文件 HTML 报告（`--format html` / `OutputFormat::Html`），由 Schema v1 JSON 流式直出，支持分区面积热力方块图、前缀缓存顺序砖墙、工具因果链路联动检视与 `insights` 点击高亮。 |
 | **双轨多语言原生绑定** | 单遍零拷贝流式 JSON 输出器（`schema_version = 1`，与 `serde_json` 逐字节一致）搭配免 `JSON.parse` 的原生 `HotSummary` 摘要，覆盖 Rust、Python（`abi3` wheel）、Node.js（`Node-API v8`）、Go（`cgo` 静态 SDK）与 C11（`spolia.h`）。 |
 
 ## 架构管线与执行模式
@@ -104,6 +113,9 @@ spolia analyze \
 
 # 零中间缓冲直接流式输出 gzip 压缩报告落盘（按 .gz 后缀自动识别，或显式指定 --compress gzip|zlib|deflate --compress-level 0..9）
 spolia analyze --input request.json --model gpt-4o --compact --output report.json.gz
+
+# 输出离线交互式 HTML 方块热力图报告（按 .html/.htm/.html.gz 自动识别，或显式指定 -f/--format html）
+spolia analyze --input request.json --model gpt-4o --locale zh-CN --format html --output report.html
 
 # 按 0-based 槽位提取并解码内联媒体二进制落盘
 spolia media --input request.json --slot 0 --output attachment.png

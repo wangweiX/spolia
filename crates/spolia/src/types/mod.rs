@@ -4,11 +4,13 @@
 
 pub mod badge;
 mod chunk_body;
+mod chunk_weights;
 mod compression;
 mod hot_summary;
 mod insights;
 pub(crate) mod json_util;
 pub(crate) mod media_scope;
+mod output_format;
 mod report;
 pub(crate) mod request_config;
 mod wire_role;
@@ -17,6 +19,9 @@ use serde::{Deserialize, Serialize};
 
 pub use chunk_body::{
     ChunkBody, ChunkCacheBreakpoint, ChunkFlags, ExtractedChunkCold, TextFingerprint,
+};
+pub use chunk_weights::{
+    CalibratedChunkTokens, DeclaredToolGroup, MediaSlotCounter, ModalityWeights,
 };
 pub use compression::{
     CompressionOptions, DEFAULT_COMPRESSION_LEVEL, MAX_COMPRESSION_LEVEL, StreamCompression,
@@ -32,6 +37,7 @@ pub(crate) use json_util::{
     count_utf8_chars_bytes, read_u32_le, read_u64_le, swar_sum_non_ascii_bytes,
 };
 pub use media_scope::ValidatedMediaSource;
+pub use output_format::OutputFormat;
 pub use report::{
     AnalysisCategory, AnalysisInput, AnalysisItem, AnalysisItemSpan, AnalysisMeta, AnalysisReport,
     AnalysisSummary, MediaBinaryOutcome, MediaBinaryRequest, ResolvedMediaBinary,
@@ -391,74 +397,6 @@ pub const fn exceeds_utf8_byte_limit(text: &str, limit: usize) -> bool {
     text.len() > limit
 }
 
-/// Estimated non-text modality token weights attached to a chunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ModalityWeights {
-    /// Estimated image vision tokens.
-    pub image: u64,
-    /// Estimated audio tokens.
-    pub audio: u64,
-    /// Estimated video tokens.
-    pub video: u64,
-    /// Estimated document attachment tokens.
-    pub document: u64,
-    /// True when at least one image fell back to unmeasured detail heuristics.
-    pub unmeasured_image: bool,
-    /// True when at least one video fell back to unmeasured heuristics.
-    pub unmeasured_video: bool,
-}
-
-impl ModalityWeights {
-    /// Returns the sum of all modality token weights.
-    #[must_use]
-    pub const fn total(self) -> u64 {
-        self.image
-            .saturating_add(self.audio)
-            .saturating_add(self.video)
-            .saturating_add(self.document)
-    }
-
-    /// Returns the weight associated with a named modality (`image`, `audio`, `video`, `document`).
-    #[must_use]
-    pub fn weight_of(self, modality: &str) -> u64 {
-        match modality {
-            "image" => self.image,
-            "audio" => self.audio,
-            "video" => self.video,
-            "document" => self.document,
-            _ => 0,
-        }
-    }
-}
-
-/// Calibrated total and multimodal token attribution for a single [`ExtractedChunk`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CalibratedChunkTokens {
-    /// Total calibrated tokens for the chunk (`text() + media`).
-    pub total: u64,
-    /// Calibrated multimodal tokens for the chunk (always `<= total`).
-    pub media: u64,
-}
-
-impl CalibratedChunkTokens {
-    /// Returns calibrated text-only tokens (`total - media`).
-    #[must_use]
-    pub const fn text(self) -> u64 {
-        self.total.saturating_sub(self.media)
-    }
-}
-
-/// Structured metadata for declared tools emitted into a single `tool` chunk.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DeclaredToolGroup {
-    /// Index of the emitted `tool` chunk in the protocol payload's `chunks` slice.
-    pub chunk_idx: usize,
-    /// Optional MCP server namespace shared by tools in this group (e.g. `"jira"`).
-    pub mcp_server: Option<String>,
-    /// Declared tool names belonging to this chunk (excluding structured output `schema` items).
-    pub tool_names: Vec<String>,
-}
-
 /// Metadata for a single media attachment referenced in a context item.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,27 +428,6 @@ impl ExtractedMedia {
             size_bytes: None,
             slot: None,
         }
-    }
-}
-
-/// Monotonic inline media slot allocator scoped to a single request analysis.
-#[derive(Debug, Default)]
-pub struct MediaSlotCounter {
-    next_slot: usize,
-}
-
-impl MediaSlotCounter {
-    /// Creates a new counter starting at slot `0`.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self { next_slot: 0 }
-    }
-
-    /// Allocates and returns the next 0-based inline media slot.
-    pub fn allocate(&mut self) -> usize {
-        let current = self.next_slot;
-        self.next_slot += 1;
-        current
     }
 }
 

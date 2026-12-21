@@ -6,6 +6,7 @@ pub(crate) mod aggregation;
 pub(crate) mod analyze;
 pub(crate) mod calibration;
 pub(crate) mod compressed_stream;
+pub(crate) mod html_stream;
 pub(crate) mod ingress;
 pub(crate) mod insights;
 pub(crate) mod json_stream;

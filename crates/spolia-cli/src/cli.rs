@@ -5,7 +5,24 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use spolia::{Locale, MediaUrlPolicy, StreamCompression};
+use spolia::{Locale, MediaUrlPolicy, OutputFormat, StreamCompression};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum CliOutputFormat {
+    #[value(name = "json")]
+    Json,
+    #[value(name = "html", alias = "htm")]
+    Html,
+}
+
+impl From<CliOutputFormat> for OutputFormat {
+    fn from(value: CliOutputFormat) -> Self {
+        match value {
+            CliOutputFormat::Json => Self::Json,
+            CliOutputFormat::Html => Self::Html,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum CliCompression {
@@ -80,7 +97,7 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Analyze an LLM API request payload and emit a JSON context anatomy report.
+    /// Analyze an LLM API request payload and emit a JSON or interactive HTML context anatomy report.
     Analyze(Box<AnalyzeArgs>),
     /// Extract and Base64-decode a single inline media attachment by 0-based slot index.
     Media(MediaArgs),
@@ -172,7 +189,10 @@ pub(crate) struct AnalyzeArgs {
     /// Emit compact single-line JSON instead of pretty-printed JSON.
     #[arg(long)]
     pub(crate) compact: bool,
-    /// Write report output to this file path instead of stdout (`-` writes to stdout; `.gz`/`.zlib`/`.deflate` suffixes auto-select compression).
+    /// Report output format (`json` or `html`; defaults to `--output` extension for `.html`/`.htm`, otherwise `json`).
+    #[arg(short = 'f', long = "format", value_enum)]
+    pub(crate) format: Option<CliOutputFormat>,
+    /// Write report output to this file path instead of stdout (`-` writes to stdout; `.html`/`.htm` auto-selects HTML format and `.gz`/`.zlib`/`.deflate` auto-selects compression).
     #[arg(short, long)]
     pub(crate) output: Option<PathBuf>,
     /// Stream-compress JSON output (`none`, `gzip`, `zlib`, `deflate`; defaults to `--output` extension or `none` for stdout).

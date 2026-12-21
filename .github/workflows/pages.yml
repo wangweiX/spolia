@@ -1,0 +1,84 @@
+name: Deploy Live Demo Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/spolia/**"
+      - "crates/spolia-cli/**"
+      - "docs/demo/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build Interactive Multimodal HTML Demos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build spolia CLI binary
+        run: cargo build --release -p spolia-cli --locked
+      - name: Generate English and Chinese interactive HTML reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          ./target/release/spolia analyze \
+            --input docs/demo/multimodal_request.json \
+            --request-id demo-multimodal-01 \
+            --model claude-sonnet-4-5 \
+            --endpoint /v1/chat/completions \
+            --context-window 200000 \
+            --prompt-tokens 2640 \
+            --completion-tokens 480 \
+            --cache-read-tokens 1460 \
+            --locale en \
+            --format html \
+            --output _site/index.html
+          ./target/release/spolia analyze \
+            --input docs/demo/multimodal_request.json \
+            --request-id demo-multimodal-01 \
+            --model claude-sonnet-4-5 \
+            --endpoint /v1/chat/completions \
+            --context-window 200000 \
+            --prompt-tokens 2640 \
+            --completion-tokens 480 \
+            --cache-read-tokens 1460 \
+            --locale zh-CN \
+            --format html \
+            --output _site/zh.html
+          cp docs/demo/multimodal_request.json _site/multimodal_request.json
+          touch _site/.nojekyll
+          head -n 1 _site/index.html | grep -q '<!DOCTYPE html>'
+          head -n 1 _site/zh.html | grep -q '<!DOCTYPE html>'
+          ls -lh _site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy artifact to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -7,6 +7,7 @@
 mod builder;
 mod compression;
 mod host_config;
+mod html;
 
 use std::io::{self, Write};
 use std::sync::Arc;

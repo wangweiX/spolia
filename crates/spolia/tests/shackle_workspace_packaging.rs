@@ -44,7 +44,21 @@ fn collect_repo_text_files(dir: &Path, out: &mut Vec<PathBuf>) {
             if name_str == ".DS_Store"
                 || matches!(
                     ext,
-                    "gz" | "node" | "so" | "dylib" | "dll" | "a" | "lib" | "whl" | "tgz" | "zip"
+                    "gz" | "png"
+                        | "webp"
+                        | "jpg"
+                        | "jpeg"
+                        | "gif"
+                        | "ico"
+                        | "node"
+                        | "so"
+                        | "dylib"
+                        | "dll"
+                        | "a"
+                        | "lib"
+                        | "whl"
+                        | "tgz"
+                        | "zip"
                 )
             {
                 continue;
@@ -71,9 +85,11 @@ fn shackle_single_root_agents_md_and_zero_claude_md_files() {
         ".github/dependabot.yml",
         ".github/PULL_REQUEST_TEMPLATE.md",
         ".github/release.yml",
+        ".github/workflows/pages.yml",
         ".github/ISSUE_TEMPLATE/config.yml",
         ".github/ISSUE_TEMPLATE/bug_report.yml",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
+        "docs/demo/multimodal_request.json",
     ] {
         let content = fs::read_to_string(root.join(required)).unwrap_or_else(|e| {
             panic!("workspace missing required doc/governance file {required}: {e}")
@@ -366,12 +382,16 @@ fn shackle_polyglot_packaging_manifests_and_headers_stay_synced() {
         "actions/setup-go@v5",
         "actions/upload-artifact@v4",
         "actions/download-artifact@v4",
+        "actions/configure-pages@v5",
+        "actions/upload-pages-artifact@v4",
+        "actions/deploy-pages@v4",
         "mlugg/setup-zig@v2",
     ];
     for wf in [
         ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
         ".github/workflows/publish.yml",
+        ".github/workflows/pages.yml",
     ] {
         let body =
             fs::read_to_string(root.join(wf)).unwrap_or_else(|e| panic!("missing {wf}: {e}"));
